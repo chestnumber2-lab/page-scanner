@@ -1,9 +1,11 @@
 package com.pagescanner.app;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -11,6 +13,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -19,20 +22,26 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.annotation.NonNull;
 import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.Locale;
 
 public class MainActivity extends Activity {
 
     private static final int REQ_FILES = 41;
+    private static final int REQ_CAM_WEB = 42;      // live camera inside the page
+    private static final int REQ_CAM_CHOOSER = 43;  // "Take photo" via the camera app
     private static final String START_URL = "https://appassets.androidplatform.net/assets/index.html";
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
+    private WebChromeClient.FileChooserParams pendingParams;
+    private PermissionRequest pendingWebPermission;
     private Uri cameraUri;
 
     @Override
@@ -43,14 +52,23 @@ public class MainActivity extends Activity {
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);   // IndexedDB keeps the document pages
+        s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
 
-        // Serve the bundled page from a secure https origin so storage works.
+        // Serve the bundled scanner from a secure https origin (needed for storage, workers, camera).
+        final WebViewAssetLoader.AssetsPathHandler assets = new WebViewAssetLoader.AssetsPathHandler(this);
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
-                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/assets/", path -> {
+                    WebResourceResponse r = assets.handle(path);
+                    if (r != null) {
+                        String m = mimeFor(path);
+                        if (m != null) r.setMimeType(m);
+                    }
+                    return r;
+                })
                 .build();
 
         web.setWebViewClient(new WebViewClient() {
@@ -65,7 +83,27 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
+                if (params.isCaptureEnabled() && !hasCamera()) {
+                    pendingParams = params;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM_CHOOSER);
+                    return true;
+                }
                 return openChooser(params);
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> {
+                    boolean wantsVideo = false;
+                    for (String r : request.getResources()) if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsVideo = true;
+                    if (!wantsVideo) { request.deny(); return; }
+                    if (hasCamera()) {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                    } else {
+                        pendingWebPermission = request;
+                        requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAM_WEB);
+                    }
+                });
             }
         });
 
@@ -73,27 +111,61 @@ public class MainActivity extends Activity {
         web.loadUrl(START_URL);
     }
 
+    private static String mimeFor(String path) {
+        String p = path.toLowerCase(Locale.ROOT);
+        if (p.endsWith(".wasm")) return "application/wasm";
+        if (p.endsWith(".mjs") || p.endsWith(".js")) return "text/javascript";
+        if (p.endsWith(".html")) return "text/html";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".json")) return "application/json";
+        if (p.endsWith(".woff2")) return "font/woff2";
+        if (p.endsWith(".ttf")) return "font/ttf";
+        if (p.endsWith(".gz") || p.endsWith(".onnx")) return "application/octet-stream";
+        return null;
+    }
+
+    private boolean hasCamera() {
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        boolean ok = results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == REQ_CAM_WEB && pendingWebPermission != null) {
+            if (ok) pendingWebPermission.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+            else pendingWebPermission.deny();
+            pendingWebPermission = null;
+        } else if (requestCode == REQ_CAM_CHOOSER && pendingParams != null) {
+            WebChromeClient.FileChooserParams p = pendingParams;
+            pendingParams = null;
+            if (!openChooser(p) && fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
+        }
+    }
+
     private boolean openChooser(WebChromeClient.FileChooserParams params) {
         Intent camera = null;
-        try {
-            File dir = new File(getCacheDir(), "camera");
-            //noinspection ResultOfMethodCallIgnored
-            dir.mkdirs();
-            File photo = new File(dir, "shot_" + System.currentTimeMillis() + ".jpg");
-            cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".files", photo);
-            camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-            camera.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
-            camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        } catch (Exception e) {
-            camera = null;
-            cameraUri = null;
+        cameraUri = null;
+        if (hasCamera()) {
+            try {
+                File dir = new File(getCacheDir(), "camera");
+                //noinspection ResultOfMethodCallIgnored
+                dir.mkdirs();
+                File photo = new File(dir, "shot_" + System.currentTimeMillis() + ".jpg");
+                cameraUri = FileProvider.getUriForFile(this, getPackageName() + ".files", photo);
+                camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                camera.putExtra(MediaStore.EXTRA_OUTPUT, cameraUri);
+                camera.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception e) {
+                camera = null;
+                cameraUri = null;
+            }
         }
 
         Intent launch;
         if (params.isCaptureEnabled() && camera != null) {
-            launch = camera;                       // "Take photo" button
+            launch = camera;
         } else {
-            cameraUri = camera != null ? cameraUri : null;
             Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
             pick.addCategory(Intent.CATEGORY_OPENABLE);
             pick.setType("image/*");
@@ -107,7 +179,7 @@ public class MainActivity extends Activity {
             startActivityForResult(launch, REQ_FILES);
             return true;
         } catch (Exception e) {
-            fileCallback.onReceiveValue(null);
+            if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = null;
             return false;
         }
@@ -126,7 +198,7 @@ public class MainActivity extends Activity {
             } else if (data != null && data.getData() != null) {
                 result = new Uri[]{data.getData()};
             } else if (cameraUri != null) {
-                result = new Uri[]{cameraUri};  // camera wrote straight to our file
+                result = new Uri[]{cameraUri};
             }
         }
         fileCallback.onReceiveValue(result);

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Page scanner</title>
+<meta name="claude:search" content="An offline document scanner. Scan a page with the live camera (auto-capture when the page is steady) or a photo; it finds the page edges, flattens perspective, curved and crumpled pages, cleans shadows, and exports JPG or multi-page PDF, optionally searchable with on-device text recognition. Like CamScanner or Adobe Scan.">
+<meta name="theme-color" content="#15161a">
+<style>
+@font-face{font-family:Inter;font-weight:400;font-display:swap;src:url(fonts/inter-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:500;font-display:swap;src:url(fonts/inter-latin-500-normal.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:600;font-display:swap;src:url(fonts/inter-latin-600-normal.woff2) format("woff2")}
+@font-face{font-family:Inter;font-weight:700;font-display:swap;src:url(fonts/inter-latin-700-normal.woff2) format("woff2")}
+:root{color-scheme:light dark;--bg:light-dark(#f3f3f0,#111214);--card:light-dark(#fff,#1b1c20);--ink:light-dark(#15161a,#eceef2);--mute:light-dark(#5d6069,#a2a6b0);--line:light-dark(#dcdcd6,#2c2e34);--acc:light-dark(#1d2bd8,#8d96ff);--acc-ink:light-dark(#fff,#0c0e2a);--stage:#0d0e12}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+button,select{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:12px;min-height:44px;padding:0 14px;font-weight:500}
+button:focus-visible,select:focus-visible,label:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
+button:disabled{opacity:.45;cursor:default}
+select{min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:0 10px;font-size:16px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;gap:12px;padding:12px 16px;padding-top:max(12px,env(safe-area-inset-top));background:#15161a;color:#f3f3f0}
+header h1{font-size:19px;margin:0;font-weight:700;letter-spacing:-.01em;flex:1}
+header .logo{width:28px;height:28px;flex:none}
+header button{background:transparent;border-color:#f3f3f055;color:#f3f3f0;min-height:40px}
+</style>
+<header>
+  <svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><path d="M7 4h10l5 5v15H7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9V4h5M25 19v5h-5M3 19v5h5M25 9V4h-5" fill="none" stroke="#8d96ff" stroke-width="2.2"/></svg>
+  <h1 id="ttl">Page scanner</h1>
+  <button id="backBtn" hidden>Back</button>
+</header>
+
+<style>
+#home{max-width:1100px;margin:0 auto;padding:20px 16px 130px}
+.hero{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:20px;align-items:center;margin-bottom:28px}
+.hero h2{font-size:clamp(30px,6vw,46px);line-height:1.05;margin:0 0 10px;letter-spacing:-.02em}
+.hero p{margin:0 0 18px;color:var(--mute);max-width:48ch}
+.cta{display:flex;gap:10px;flex-wrap:wrap}
+.cta label,.cta button{display:inline-flex;align-items:center;gap:8px;min-height:52px;padding:0 18px;border-radius:14px;font-weight:600;cursor:pointer;border:1px solid var(--line);background:var(--card)}
+.cta .pri{background:var(--acc);color:var(--acc-ink);border-color:var(--acc)}
+.cta input{position:absolute;width:1px;height:1px;opacity:0}
+.art{aspect-ratio:4/3;border-radius:18px;background:#2a2d36;position:relative;overflow:hidden}
+.art svg{position:absolute;inset:0;width:100%;height:100%}
+@media(max-width:700px){.hero{grid-template-columns:1fr}.art{order:-1;aspect-ratio:16/8}}
+.dochead{display:flex;align-items:baseline;justify-content:space-between;gap:12px;border-top:2px solid var(--ink);padding-top:12px;margin-bottom:14px}
+.dochead h3{margin:0;font-size:20px}
+.dochead span{color:var(--mute);font-size:14px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}
+.pg{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;display:flex;flex-direction:column}
+.pg .im{aspect-ratio:3/4;background:#e7e7e2;display:grid;place-items:center;position:relative;border:0;border-radius:0;padding:8px;width:100%}
+.pg img{max-width:100%;max-height:100%;display:block;box-shadow:0 1px 4px #0003}
+.pg .n{position:absolute;left:8px;top:8px;background:#15161a;color:#f3f3f0;font-size:13px;font-weight:600;border-radius:8px;padding:1px 8px}
+.pg .ed{position:absolute;right:8px;bottom:8px;background:#15161acc;color:#fff;font-size:12px;border-radius:8px;padding:2px 8px}
+.pg .ops{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line)}
+.pg .ops button{border:0;border-radius:0;background:transparent;padding:0;font-size:18px}
+.pg .ops button+button{border-left:1px solid var(--line)}
+.empty{border:2px dashed var(--line);border-radius:16px;padding:28px 18px;text-align:center;color:var(--mute)}
+.dock{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.dock .info{margin-right:auto;font-size:14px;color:var(--mute)}
+</style>
+<main id="home">
+  <section class="hero">
+    <div>
+      <h2>Photo in, flat page out.</h2>
+      <p>Scan with the live camera or a photo. Edges are found for you, the page is flattened — even curled or crumpled — shadows are cleaned, and you get a JPG or a searchable PDF. Everything runs on your device.</p>
+      <div class="cta">
+        <button class="pri" id="liveBtn" hidden><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V4h4M21 8V4h-4M3 16v4h4M21 16v4h-4" fill="none" stroke="currentColor" stroke-width="2"/><rect x="8" y="7" width="8" height="10" fill="none" stroke="currentColor" stroke-width="2"/></svg>Scan with camera</button>
+        <label id="camLbl" tabindex="0"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="13" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>Take photo<input id="cam" type="file" accept="image/*" capture="environment"></label>
+        <label tabindex="0"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>Choose images<input id="pick" type="file" accept="image/*" multiple></label>
+      </div>
+    </div>
+    <div class="art" aria-hidden="true">
+      <svg viewBox="0 0 400 300" preserveAspectRatio="xMidYMid slice">
+        <rect width="400" height="300" fill="#2a2d36"/>
+        <path d="M70 70 Q120 52 170 62 L182 236 Q130 250 62 240 Z" fill="#ecebe4"/>
+        <path d="M70 70 Q120 52 170 62 L182 236 Q130 250 62 240 Z" fill="none" stroke="#8d96ff" stroke-width="3"/>
+        <g fill="#fff" stroke="#1d2bd8" stroke-width="3"><circle cx="70" cy="70" r="7"/><circle cx="170" cy="62" r="7"/><circle cx="182" cy="236" r="7"/><circle cx="62" cy="240" r="7"/></g>
+        <g fill="#8d96ff"><circle cx="120" cy="58" r="5"/><circle cx="122" cy="245" r="5"/></g>
+        <g stroke="#9a988f" stroke-width="5" stroke-linecap="round" fill="none"><path d="M88 96 Q120 84 152 94"/><path d="M88 116 Q120 106 154 114"/><path d="M88 136 Q118 130 150 136"/><path d="M86 156 L156 156"/><path d="M86 176 L130 176"/></g>
+        <path d="M200 150h36m-10-10 10 10-10 10" stroke="#fff" stroke-width="4" fill="none" stroke-linecap="round"/>
+        <rect x="256" y="58" width="120" height="184" fill="#fff"/>
+        <g stroke="#2b2b2b" stroke-width="5" stroke-linecap="round"><path d="M274 86h84M274 106h84M274 126h76M274 146h84M274 166h48"/></g>
+      </svg>
+    </div>
+  </section>
+  <div class="dochead"><h3>Your document</h3><span id="count">No pages yet</span></div>
+  <div id="grid"></div>
+  <div class="empty" id="empty">Pages you add land here. Tap a page to re-edit it, reorder with the arrows, then export one PDF.</div>
+</main>
+<div class="dock" id="dock">
+  <span class="info" id="dockInfo"></span>
+  <button id="clearBtn" disabled>Clear all</button>
+  <button id="pdfAll" class="pri" disabled>Export PDF</button>
+</div>
+
+<style>
+.view{display:flex;flex-direction:column;height:calc(100dvh - 64px - env(safe-area-inset-top))}
+.stage{flex:1;position:relative;background:var(--stage);overflow:hidden}
+.stage>canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#loupe{position:absolute;top:12px;width:120px;height:120px;border-radius:50%;border:3px solid #fff;box-shadow:0 4px 18px #0008;pointer-events:none}
+.tip{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);background:#000a;color:#fff;font-size:13px;padding:6px 12px;border-radius:20px;white-space:nowrap;pointer-events:none;max-width:94%;overflow:hidden;text-overflow:ellipsis}
+.bar{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--line);flex-wrap:wrap;align-items:center}
+.bar .sp{flex:1}
+</style>
+<section class="view" id="edit" hidden>
+  <div class="stage" id="estage"><canvas id="ec"></canvas><canvas id="loupe" hidden width="240" height="240"></canvas><div class="tip" id="etip">Drag corners · drag middle dots to follow curved edges</div></div>
+  <div class="bar">
+    <button id="autoBtn">Auto detect</button>
+    <button id="fullBtn">Whole image</button>
+    <span class="sp"></span>
+    <button id="flatBtn" class="pri">Flatten page</button>
+  </div>
+</section>
+
+<style>
+#rstage{display:grid;place-items:center;padding:14px}
+#pv{position:static;max-width:100%;max-height:100%;box-shadow:0 6px 24px #000a;background:#fff}
+.opts{display:grid;gap:8px;padding:10px 12px 0;background:var(--card);border-top:1px solid var(--line)}
+.row{display:flex;gap:8px;align-items:center;overflow-x:auto;padding-bottom:2px}
+.row b{font-size:13px;color:var(--mute);font-weight:500;width:56px;flex:none}
+.seg{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden;flex:none}
+.seg button{border:0;border-radius:0;min-height:40px;padding:0 13px;background:transparent;font-size:15px}
+.seg button+button{border-left:1px solid var(--line)}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row .ic{min-height:40px;padding:0 12px;flex:none}
+#flatNote{font-size:13px;color:var(--mute);padding:0 2px}
+@media(max-width:440px){.row b{display:none}.sheet .row b{display:block}.seg button{padding:0 10px}}
+</style>
+<section class="view" id="result" hidden>
+  <div class="stage" id="rstage"><canvas id="pv"></canvas></div>
+  <div class="opts">
+    <div class="row"><b>Flatten</b><div class="seg" id="dseg"><button data-v="outline">Outline</button><button data-v="lines">Text lines</button><button data-v="ai">AI</button></div></div>
+    <div id="flatNote" hidden></div>
+    <div class="row"><b>Look</b><div class="seg" id="fseg"><button data-v="orig">Original</button><button data-v="clean">Clean</button><button data-v="gray">Grey</button><button data-v="bw">B&amp;W</button></div></div>
+    <div class="row"><b>Shape</b><div class="seg" id="sseg"><button data-v="auto">Auto</button><button data-v="a4">A4</button><button data-v="letter">Letter</button><button data-v="square">Square</button></div><button class="ic" id="rotL" aria-label="Rotate left">⟲</button><button class="ic" id="rotR" aria-label="Rotate right">⟳</button></div>
+  </div>
+  <div class="bar">
+    <button id="adjBtn">Adjust</button>
+    <button id="jpgBtn">Save JPG</button>
+    <button id="pdfBtn">PDF</button>
+    <button id="shareBtn" hidden>Share</button>
+    <span class="sp"></span>
+    <button id="addBtn" class="pri">Add to document</button>
+  </div>
+</section>
+
+<style>
+#camera{position:fixed;inset:0;background:#000;z-index:8;display:flex;flex-direction:column}
+#camera video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#camera canvas.ov{position:absolute;inset:0;width:100%;height:100%}
+#camera .top,#camera .bot{position:relative;display:flex;align-items:center;gap:10px;padding:12px 16px;color:#fff}
+#camera .top{padding-top:max(12px,env(safe-area-inset-top));background:linear-gradient(#000a,#0000)}
+#camera .bot{margin-top:auto;justify-content:space-between;padding-bottom:calc(22px + env(safe-area-inset-bottom));background:linear-gradient(#0000,#000b)}
+#camera .top button,#camera .bot button{background:#0008;border-color:#fff5;color:#fff}
+#camera button[aria-pressed=true]{background:#8d96ff;color:#0c0e2a;border-color:#8d96ff}
+#camera .status{flex:1;text-align:center;font-weight:600;text-shadow:0 1px 4px #000}
+#camera .shutter{width:76px;height:76px;border-radius:50%;background:#fff!important;border:5px solid #8d96ff!important;padding:0}
+#camera .count{min-width:90px}
+#camera.flash::after{content:"";position:absolute;inset:0;background:#fff;opacity:.7}
+</style>
+<section id="camera" hidden>
+  <video playsinline muted></video><canvas class="ov"></canvas>
+  <div class="top"><button class="close">Close</button><span class="status">Starting camera…</span><button class="torch" aria-pressed="false" hidden>Flash</button></div>
+  <div class="bot"><button class="auto" aria-pressed="true">Auto: on</button><button class="shutter" aria-label="Take photo"></button><span class="count" id="camCount"></span></div>
+</section>
+
+<style>
+.sheet{position:fixed;inset:0;background:#0009;z-index:7;display:flex;align-items:flex-end;justify-content:center}
+.sheet>div{background:var(--card);width:min(560px,100%);border-radius:18px 18px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom));display:grid;gap:14px}
+.sheet h3{margin:0;font-size:20px}
+.sheet .row{flex-wrap:wrap}
+.sheet .row b{width:auto;flex:1 1 100%;font-size:14px}
+.sheet label.ck{display:flex;align-items:center;gap:10px;font-weight:500;min-height:44px}
+.sheet input[type=checkbox]{width:22px;height:22px;accent-color:var(--acc)}
+.sheet .hint{font-size:13px;color:var(--mute);margin:-6px 0 0}
+.sheet .acts{display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+</style>
+<div class="sheet" id="sheet" hidden>
+  <div role="dialog" aria-modal="true" aria-labelledby="shT">
+    <h3 id="shT">Export PDF</h3>
+    <div class="row"><b>Page size</b><div class="seg" id="xsize"><button data-v="fit">Fit to image</button><button data-v="a4">A4</button><button data-v="letter">Letter</button></div></div>
+    <div class="row"><b>Quality</b><div class="seg" id="xqual"><button data-v="high">High</button><button data-v="medium">Medium</button><button data-v="small">Small file</button></div></div>
+    <label class="ck"><input type="checkbox" id="xocr"> Searchable PDF (read the text on the pages)</label>
+    <div class="row" id="xlangRow"><b>Text language</b><div class="seg" id="xlang"><button data-v="eng">English</button><button data-v="eng+hin">English + Hindi</button><button data-v="hin">Hindi</button></div></div>
+    <p class="hint" id="xhint">Text reading runs on this device and takes a few seconds per page. Results are remembered.</p>
+    <div class="acts"><button id="xcancel">Cancel</button><button id="xshare" hidden>Share</button><button id="xsave" class="pri">Save PDF</button></div>
+  </div>
+</div>
+
+<style>
+#busy{position:fixed;inset:0;background:#0009;display:grid;place-items:center;z-index:9;color:#fff;font-weight:600}
+#busy div{background:#1b1c20;padding:16px 22px;border-radius:14px;display:flex;gap:12px;align-items:center;max-width:90vw}
+#busy i{width:20px;height:20px;flex:none;border:3px solid #fff4;border-top-color:#fff;border-radius:50%;animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(1turn)}}
+#toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-size:14px;z-index:10;max-width:90vw;text-align:center}
+</style>
+<div id="busy" hidden><div><i></i><span id="busyT">Working…</span></div></div>
+<div id="toast" hidden></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
